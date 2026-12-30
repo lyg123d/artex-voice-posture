@@ -17,6 +17,8 @@
 ---
 
 > **보안 · 윤리 고지:** 본 저장소는 공개 오픈소스 [`jiwoochris/artex-global`](https://github.com/jiwoochris/artex-global)(AGPL-3.0)의 Next.js 콘솔을 기반으로, **방어 관점의 양면 보안 분석 보고서·온디바이스 음성 브리핑(`Supertonic-3` ONNX)·한국어 자모 STT 입력 가드레일**을 확장 구현한 포트폴리오/해커톤 프로젝트입니다. 라이브 배포본은 외부 공격 트래픽을 발생시키지 않는 **정적 Mock/샌드박스 데모 모드(`NEXT_PUBLIC_MOCK=1`)**로 동작합니다.
+>
+> **개발 · 실행 환경 안내:** 본 프로젝트에서 사용한 **모든 로컬 모델 실행·테스트·검증 작업은 학교 컴퓨터 환경에서 진행**했습니다.
 
 ---
 
@@ -138,6 +140,8 @@ flowchart LR
 ---
 
 ## 로컬 실행 방법
+
+> 로컬 모델 구동 및 관련 실험은 모두 **학교 컴퓨터 환경**에서 진행했습니다.
 
 ```bash
 git clone https://github.com/lyg123d/artex-voice-posture.git

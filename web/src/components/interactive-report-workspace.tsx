@@ -44,7 +44,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { getSpeechLang, stopSpeaking, useSpeechDictation } from "@/hooks/use-speech-io";
+import { speakText, stopSpeaking, useSpeechDictation, useSupertonicTts } from "@/hooks/use-speech-io";
 import { useActiveLocale } from "@/i18n/locale-store";
 import { api } from "@/lib/api";
 import {
@@ -55,6 +55,7 @@ import {
   type ReportRiskItem,
   type WebsitePostureReport,
 } from "@/lib/posture-report-engine";
+import { SUPERTONIC_VOICES, type SupertonicVoiceId, supertonicTts } from "@/lib/supertonic-tts";
 import { cn, copyText } from "@/lib/utils";
 
 interface CopilotTurn {
@@ -154,7 +155,8 @@ export function InteractiveReportWorkspace({ fixedTaskId }: { fixedTaskId?: stri
   const [focusedId, setFocusedId] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
 
-  // 음성 낭독 상태
+  // 음성 낭독 상태 (Supertonic-3 ONNX 기본 + 브라우저 음성 폴백)
+  const ttsState = useSupertonicTts();
   const [narrating, setNarrating] = React.useState(false);
   const [narrationLabel, setNarrationLabel] = React.useState("");
   const [speechRate, setSpeechRate] = React.useState<1 | 1.2>(1);
@@ -231,18 +233,14 @@ export function InteractiveReportWorkspace({ fixedTaskId }: { fixedTaskId?: stri
     }
   }, []);
 
-  // 여러 섹션을 순차적으로 읽어주며 화면 하이라이트를 이동시키는 큐 플레이어
+  // 여러 섹션을 순차적으로 읽어주며 화면 하이라이트를 이동시키는 큐 플레이어 (Supertonic-3 ONNX / 브라우저 폴백)
   const playSegments = React.useCallback(
     (segments: NarrationSegment[]) => {
       if (segments.length === 0) return;
       stopNarration();
       cancelNarrationRef.current = false;
 
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        setFocusedId(segments[0].sectionId);
-        toast.message(segments[0].text);
-        return;
-      }
+      if (typeof window === "undefined") return;
 
       setNarrating(true);
       let idx = 0;
@@ -257,25 +255,19 @@ export function InteractiveReportWorkspace({ fixedTaskId }: { fixedTaskId?: stri
         setNarrationLabel(seg.label);
         focusSection(seg.sectionId);
 
-        try {
-          const utter = new SpeechSynthesisUtterance(seg.text);
-          utter.lang = getSpeechLang(locale);
-          utter.rate = speechRate;
-          utter.onend = () => {
+        speakText(seg.text, locale, {
+          rate: speechRate,
+          onEnd: () => {
             if (!cancelNarrationRef.current) next();
-          };
-          utter.onerror = () => {
+          },
+          onError: () => {
             setNarrating(false);
             setNarrationLabel("");
-          };
-          window.speechSynthesis.speak(utter);
-        } catch {
-          setNarrating(false);
-          setNarrationLabel("");
-        }
+          },
+        });
       };
 
-      window.speechSynthesis.cancel();
+      stopSpeaking();
       next();
     },
     [focusSection, locale, speechRate, stopNarration],
@@ -644,6 +636,83 @@ export function InteractiveReportWorkspace({ fixedTaskId }: { fixedTaskId?: stri
             title="음성 낭독 속도"
           >
             {speechRate}x
+          </Button>
+
+          <Select
+            value={ttsState.voiceStyle}
+            onValueChange={(v) => supertonicTts.setVoiceStyle(v as SupertonicVoiceId)}
+          >
+            <SelectTrigger className="h-8 w-[124px] text-xs" title="Supertonic-3 음성 스타일">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SUPERTONIC_VOICES.map((v) => (
+                <SelectItem key={v.id} value={v.id} className="text-xs">
+                  {isKo ? v.labelKo : v.labelEn}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Button
+            type="button"
+            size="sm"
+            variant={ttsState.status === "ready" ? "secondary" : "outline"}
+            className="h-8 gap-1.5 text-xs"
+            disabled={ttsState.status === "loading"}
+            onClick={() => {
+              if (ttsState.engine === "browser") {
+                supertonicTts.setEngine("supertonic");
+                if (ttsState.status === "idle" || ttsState.status === "error") {
+                  void supertonicTts.ensureLoaded();
+                }
+              } else if (ttsState.status === "idle" || ttsState.status === "error") {
+                void supertonicTts.ensureLoaded();
+              } else if (ttsState.status === "ready") {
+                supertonicTts.setEngine("browser");
+              }
+            }}
+            title={
+              ttsState.error
+                ? `Supertonic 오류: ${ttsState.error}`
+                : isKo
+                  ? "Supertonic-3 온디바이스 TTS 모델 로드 / 브라우저 음성 전환"
+                  : "Load Supertonic-3 ONNX TTS or switch to browser voice"
+            }
+          >
+            {ttsState.status === "loading" ? (
+              <>
+                <Loader2Icon className="size-3 animate-spin" />
+                {`Supertonic ${ttsState.progress}%`}
+              </>
+            ) : ttsState.synthesizing ? (
+              <>
+                <Loader2Icon className="size-3 animate-spin" />
+                {isKo ? "합성 중…" : "Synthesizing…"}
+              </>
+            ) : ttsState.engine === "supertonic" && ttsState.status === "ready" ? (
+              isKo ? (
+                `Supertonic · ${ttsState.provider?.toUpperCase() ?? "ONNX"}`
+              ) : (
+                `Supertonic · ${ttsState.provider?.toUpperCase() ?? "ONNX"}`
+              )
+            ) : ttsState.engine === "browser" ? (
+              isKo ? (
+                "브라우저 음성"
+              ) : (
+                "Browser TTS"
+              )
+            ) : ttsState.status === "error" ? (
+              isKo ? (
+                "Supertonic 재시도"
+              ) : (
+                "Retry Supertonic"
+              )
+            ) : isKo ? (
+              "Supertonic 로드"
+            ) : (
+              "Load Supertonic"
+            )}
           </Button>
 
           <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => void handleCopyMarkdown()}>

@@ -4,16 +4,17 @@ import * as React from "react";
 
 import { useRouter } from "next/navigation";
 
-import { CornerDownLeftIcon, MicIcon, MicOffIcon, Volume2Icon, VolumeXIcon } from "lucide-react";
+import { CornerDownLeftIcon, Loader2Icon, MicIcon, MicOffIcon, Volume2Icon, VolumeXIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { speakText, stopSpeaking, useSpeechDictation } from "@/hooks/use-speech-io";
+import { speakText, stopSpeaking, useSpeechDictation, useSupertonicTts } from "@/hooks/use-speech-io";
 import { useActiveLocale } from "@/i18n/locale-store";
 import { api } from "@/lib/api";
+import { SUPERTONIC_VOICES, type SupertonicVoiceId, supertonicTts } from "@/lib/supertonic-tts";
 
 const TTS_PREF_KEY = "artex.voice.tts";
 
@@ -26,6 +27,7 @@ export function VoiceAssistantMenu() {
   const [ttsOn, setTtsOn] = React.useState(true);
   const [commandText, setCommandText] = React.useState("");
   const [lastReply, setLastReply] = React.useState("");
+  const ttsState = useSupertonicTts();
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -314,6 +316,77 @@ export function VoiceAssistantMenu() {
                   : "Start listening"}
             </Button>
           </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-[11px]">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="font-medium text-foreground">
+                {ttsState.engine === "supertonic"
+                  ? isKo
+                    ? "TTS: Supertonic-3"
+                    : "TTS: Supertonic-3"
+                  : isKo
+                    ? "TTS: 브라우저 기본 음성"
+                    : "TTS: Browser Speech"}
+              </span>
+              <span className="truncate text-muted-foreground">
+                {ttsState.status === "loading"
+                  ? `${ttsState.stage} (${ttsState.progress}%)`
+                  : ttsState.status === "ready"
+                    ? `${ttsState.voiceStyle} · ${ttsState.provider?.toUpperCase() ?? "ONNX"} 준비됨`
+                    : ttsState.status === "error"
+                      ? isKo
+                        ? "모델 오류 · 브라우저 폴백"
+                        : "Error · browser fallback"
+                      : isKo
+                        ? "첫 실행 시 모델 다운로드·캐시"
+                        : "Downloads & caches on first use"}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {ttsState.engine === "supertonic" && ttsState.status !== "ready" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[10px]"
+                  disabled={ttsState.status === "loading"}
+                  onClick={() => void supertonicTts.ensureLoaded()}
+                >
+                  {ttsState.status === "loading" ? (
+                    <Loader2Icon className="size-3 animate-spin" />
+                  ) : isKo ? (
+                    "로드"
+                  ) : (
+                    "Load"
+                  )}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-6 px-1.5 text-[10px]"
+                onClick={() => supertonicTts.setEngine(ttsState.engine === "supertonic" ? "browser" : "supertonic")}
+              >
+                {ttsState.engine === "supertonic" ? (isKo ? "기본" : "Web") : "ST"}
+              </Button>
+            </div>
+          </div>
+
+          {ttsState.engine === "supertonic" && (
+            <select
+              value={ttsState.voiceStyle}
+              onChange={(e) => supertonicTts.setVoiceStyle(e.target.value as SupertonicVoiceId)}
+              className="border-input bg-background h-7 w-full rounded-md border px-2 text-xs"
+              aria-label="Supertonic voice style"
+            >
+              {SUPERTONIC_VOICES.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {isKo ? v.labelKo : v.labelEn}
+                </option>
+              ))}
+            </select>
+          )}
 
           {speech.interimText && <p className="rounded-md bg-muted/60 px-2.5 py-1.5 text-xs">{speech.interimText}</p>}
           {speech.error && <p className="text-destructive text-xs">{speech.error}</p>}

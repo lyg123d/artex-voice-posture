@@ -4,6 +4,7 @@ import * as React from "react";
 
 import type { Locale } from "@/i18n/config";
 import { useActiveLocale } from "@/i18n/locale-store";
+import { type SupertonicSnapshot, supertonicTts } from "@/lib/supertonic-tts";
 
 export interface SpeechTelemetryMeta {
   confidence: number; // 0 ~ 1
@@ -61,32 +62,78 @@ function getSpeechCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export function speakText(text: string, locale: Locale = "ko"): void {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-  const cleaned = text
-    .replace(/[`#*>\-_]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!cleaned) return;
+function speakWithBrowser(
+  cleaned: string,
+  locale: Locale,
+  options?: { rate?: number; onEnd?: () => void; onError?: () => void },
+): void {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    options?.onError?.();
+    return;
+  }
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(cleaned);
     utter.lang = getSpeechLang(locale);
-    utter.rate = 1.03;
+    utter.rate = options?.rate ?? 1.03;
     utter.pitch = 1.0;
+    utter.onend = () => options?.onEnd?.();
+    utter.onerror = () => options?.onError?.();
     window.speechSynthesis.speak(utter);
   } catch {
-    // ignore synthesis failures
+    options?.onError?.();
   }
 }
 
+export function cleanSpeechText(text: string): string {
+  return text
+    .replace(/[`#*>\-_]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function speakText(
+  text: string,
+  locale: Locale = "ko",
+  options?: { rate?: number; onEnd?: () => void; onError?: () => void },
+): void {
+  if (typeof window === "undefined") return;
+  const cleaned = cleanSpeechText(text);
+  if (!cleaned) return;
+
+  const snap = supertonicTts.getSnapshot();
+  const canUseSupertonic = snap.engine === "supertonic" && supertonicTts.isLocaleSupported(locale);
+
+  if (canUseSupertonic && snap.status === "ready") {
+    void supertonicTts.speak(cleaned, locale, {
+      speed: options?.rate ?? 1.05,
+      onEnd: options?.onEnd,
+      onError: () => speakWithBrowser(cleaned, locale, options),
+    });
+    return;
+  }
+
+  // Supertonic 엔진이 선택되어 있으나 아직 로드 전이라면 백그라운드에서 로드를 시작하고,
+  // 현재 발화는 끊기지 않도록 브라우저 음성으로 즉시 폴백한다.
+  if (canUseSupertonic && snap.status === "idle") {
+    void supertonicTts.ensureLoaded();
+  }
+
+  speakWithBrowser(cleaned, locale, options);
+}
+
 export function stopSpeaking(): void {
+  supertonicTts.stopPlayback();
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   try {
     window.speechSynthesis.cancel();
   } catch {
     // ignore
   }
+}
+
+export function useSupertonicTts(): SupertonicSnapshot {
+  return React.useSyncExternalStore(supertonicTts.subscribe, supertonicTts.getSnapshot, supertonicTts.getSnapshot);
 }
 
 export function useSpeechDictation(options?: {
